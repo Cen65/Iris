@@ -46,6 +46,8 @@ test('invalid and failed embedding responses never manufacture recall results',a
 function integration(){
  const app=fs.readFileSync(require.resolve('../scripts/app.js'),'utf8'),user={},role={chatSettings:{userIndex:0}},thread=[{...message,createdAt:now-100*hour},{mine:false,text:'面试顺利',createdAt:now-90*hour}],state={char:0,offline:false,users:[user],settings:{},messages:{'0-0-chat':thread}},views={};let resolveRequest,calls=0;
  const context=vm.createContext({window:{IrisLifeMemory:M},state,chars:[role],document:{hidden:false,querySelector:()=>null},$:(key)=>views[key]||={hidden:true},videoCallActive:false,chatReplyInFlight:new Set(),pendingReplyKeys:new Set(),apiConfigForFeature:()=>({url:'https://test.invalid',key:'test'}),apiModelForFeature:()=> 'chat',save(){},render(){},refreshSettings(){},updateChatReplyIndicator(){},Date:class extends Date{static now(){return now}},sendOnlineMessage:async options=>{calls++;await new Promise(resolve=>resolveRequest=resolve);if(options.isCurrent()){const replies=[{mine:false,text:'面试后来怎么样？',createdAt:now}];context.attachLifeMutation(replies,[],role,user,options.thread,options.followUpId);options.thread.push(...replies);return true}return false}});
+ // The extracted functions also depend on the settings mode declared elsewhere in app.js.
+ context.modeSettings=false;
  vm.runInContext(app.slice(app.indexOf("let apiConnectionTab='chat';"),app.indexOf('const memorySummaryPending=')),context);
  const slot=context.lifeSlot(role,user);slot.items=[{id:'due',title:'面试',sourceId:M.sourceId(thread[0]),createdAt:now-100*hour,dueAt:now-hour,status:'pending'}];return{context,state,role,user,thread,slot,calls:()=>calls,finish:()=>resolveRequest()};
 }
@@ -60,6 +62,15 @@ test('role and user memory stores are isolated, including their vector caches',(
 
 test('successful automatic contact commits the natural reply and never asks the same matter again',async()=>{
  const f=integration(),pending=f.context.syncLifeFollowUps();f.finish();await pending;assert.equal(f.thread.at(-1).text,'面试后来怎么样？');assert.equal(f.slot.items[0].status,'asked');await f.context.syncLifeFollowUps();assert.equal(f.calls(),1);
+});
+
+test('API connection tabs respect global Apple appearance and role settings mode',()=>{
+ const f=integration();
+ assert.match(f.context.apiConnectionTabs('vector'),/data-api-connection="vector" class="active"/);
+ f.state.settings.settingsAppearance='apple';
+ assert.equal(f.context.apiConnectionTabs('vector'),'');
+ f.context.modeSettings=true;
+ assert.match(f.context.apiConnectionTabs('vector'),/data-api-connection="vector" class="active"/);
 });
 
 test('vector configuration uses the fetched single selection directly, without feature routing',async()=>{
