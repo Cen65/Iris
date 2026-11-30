@@ -3401,6 +3401,8 @@ function smsUserIndexForRole(roleIndex){const selected=chars[roleIndex]?.chatSet
 function smsContacts(){return chars.map((character,roleIndex)=>({character,roleIndex,userIndex:smsUserIndexForRole(roleIndex)})).filter(contact=>contact.character?.phoneNumber&&contact.userIndex===state.user)}
 function crossChannelMemoryContext(roleIndex,userIndex,targetChannel,excludeLatestOnlineTurn=false){
  const role=chars[roleIndex];if(!role)return'';
+ // Match user-scoped memories to this conversation, including background SMS requests.
+ const bound=state.users[userIndex];
  const roleSettings=role.chatSettings||{},memory=roleSettings.memory||{},entries=Array.isArray(memory.entries)?memory.entries.filter(entry=>(entry.scope==='online'||entry.scope==='shared')&&(!entry.userId||entry.userId===lifeUserKey(bound))).slice(0,Math.max(0,Number(memory.recentLongCount)||5)):[];
  let onlineThread=state.messages[`${roleIndex}-${userIndex}-chat`]||[];
  if(excludeLatestOnlineTurn){const lastUser=onlineThread.findLastIndex(message=>message.mine);if(lastUser>=0)onlineThread=onlineThread.slice(0,lastUser)}
