@@ -15,6 +15,18 @@ function boot(saved,fetcher){
  for(const file of scripts){const tag=dom.window.document.createElement('script');Object.defineProperty(tag,'src',{value:'http://localhost/'+file});tag.textContent=fs.readFileSync(path.join(root,file),'utf8');dom.window.document.body.append(tag)}
  return{dom,w:dom.window,errors,snapshots};
 }
+test('193-round memory page can retry and display a real saved summary after reflection updates',{skip:!JSDOM},async()=>{
+ let finish;const f=boot({char:0,user:0,users:[{name:'用户'}],characters:[{name:'角色',chatSettings:{userIndex:0}}],messages:{},settings:{}},async url=>{assert.equal(url,'https://summary.invalid/v1/chat/completions');return new Promise(resolve=>finish=()=>resolve({ok:true,json:async()=>({choices:[{message:{content:'这是一份已保存的长期记忆摘要'}}]})}))}),w=f.w;
+ try{
+  w.eval(`state.messages[key()]=Array.from({length:386},(_,index)=>({mine:index%2===0,text:'原文'+index,createdAt:index+1}));apiConfigForFeature=()=>({url:'https://summary.invalid/v1',key:'fixture',model:'summary'});apiModelForFeature=()=> 'summary';openModeSettings();onlineSettingsTab='memory';refreshSettings();`);
+  assert.match(w.document.querySelector('.memory-summary-card').textContent,/193 \/ 10/);
+  w.document.querySelector('[data-memory-summarize]').click();await flush();assert.equal(w.document.querySelector('[data-memory-summarize]').disabled,true);
+  w.eval(`messages()[1].reflection={thought:'迟到的心声'};messages().push({mine:true,text:'新消息',createdAt:387})`);finish();await flush();
+  assert.match(w.document.querySelector('.memory-summary-card').textContent,/已整理 193 轮/);assert.match(w.document.querySelector('.memory-summary-card').textContent,/已保存的长期记忆摘要/);
+  assert.match(f.snapshots.at(-1).characters[0].chatSettings.memory.summaryText,/长期记忆摘要/);assert.deepEqual(f.errors,[]);
+ }finally{await flush();w.close()}
+});
+
 test('role remarks persist in the editor, roster and private chat title',{skip:!JSDOM},async()=>{
  const f=boot({char:0,user:0,users:[{name:'用户'}],characters:[{name:'角色本名',chatSettings:{userIndex:0}}],messages:{},settings:{}}),w=f.w;
  try{
