@@ -6,6 +6,7 @@ function boot(saved,fetcher){
  const errors=[],snapshots=[],html=fs.readFileSync(path.join(root,'index.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,''),console=new VirtualConsole();
  const dom=new JSDOM(html,{runScripts:'dangerously',url:'http://localhost/',pretendToBeVisual:true,virtualConsole:console,beforeParse(w){
   w.IRIS_BOOT_STATE=saved;w.IRIS_STYLES_READY=Promise.resolve();w.fetch=async(url,...args)=>String(url).startsWith('assets/earth-cities.json')?{ok:true,json:async()=>JSON.parse(fs.readFileSync(path.join(root,'assets/earth-cities.json'),'utf8'))}:(fetcher||async function(){throw Error('no external network in local integration test')})(url,...args);w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});w.confirm=()=>true;w.scrollTo=()=>{};
+  w.HTMLElement.prototype.scrollTo=function(){};
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'))};
   w.IrisStorage={mode:'test',save:async value=>snapshots.push(JSON.parse(JSON.stringify(value)))};
   w.addEventListener('error',event=>errors.push(event.error?.stack||event.message));
@@ -14,6 +15,42 @@ function boot(saved,fetcher){
  for(const file of scripts){const tag=dom.window.document.createElement('script');Object.defineProperty(tag,'src',{value:'http://localhost/'+file});tag.textContent=fs.readFileSync(path.join(root,file),'utf8');dom.window.document.body.append(tag)}
  return{dom,w:dom.window,errors,snapshots};
 }
+test('role remarks persist in the editor, roster and private chat title',{skip:!JSDOM},async()=>{
+ const f=boot({char:0,user:0,users:[{name:'用户'}],characters:[{name:'角色本名',chatSettings:{userIndex:0}}],messages:{},settings:{}}),w=f.w;
+ try{
+  w.openCharacters();w.document.querySelector('[data-role="0"]').click();
+  const field=w.document.querySelector('[name="remark"]');field.value='我的备注';field.dispatchEvent(new w.Event('input',{bubbles:true}));w.document.querySelector('#saveCharacterOnly').click();
+  assert.equal(w.eval('chars[0].name'),'角色本名');assert.equal(w.eval('chars[0].remark'),'我的备注');assert.match(w.document.querySelector('#chatTitle').textContent,/我的备注/);
+  w.document.querySelector('#characterBack').click();assert.match(w.document.querySelector('.roster-name').textContent,/我的备注/);
+  assert.deepEqual(f.errors,[]);
+ }finally{await flush();w.close()}
+});
+
+test('saving a changed couple avatar records one factual event for the bound role',{skip:!JSDOM},async()=>{
+ const f=boot({char:0,user:0,users:[{name:'用户',avatar:'old-user'}],characters:[{name:'角色',avatar:'old-role',chatSettings:{userIndex:0}}],messages:{},settings:{}}),w=f.w;
+ try{
+  w.eval(`const user=state.users[0];commitRoleAvatarAction(chars[0],user,[],{avatarAction:{kind:'couple',enabled:true}});window.avatarSchedules=0;scheduleChatReply=()=>window.avatarSchedules++;`);
+  w.openProfiles();w.eval(`profilePage=0;drawProfile();profileDrafts[0].avatar='new-user'`);w.document.querySelector('#saveProfileOnly').click();
+  assert.ok(w.avatarSchedules>0);assert.match(w.eval('messages().at(-1).text'),/更换了头像/);assert.match(w.eval('roleAvatarPrompt(chars[0],state.users[0],messages())'),/用户已换掉/);
+  assert.equal(w.eval('messages().filter(message=>message.type==="avatar-event").length'),1);
+  w.document.querySelector('#saveProfileOnly').click();assert.equal(w.eval('messages().filter(message=>message.type==="avatar-event").length'),1);
+  w.eval(`profileDrafts[0].avatar='third-user'`);w.document.querySelector('#profileForm').requestSubmit();assert.equal(w.eval('messages().filter(message=>message.type==="avatar-event").length'),2);assert.deepEqual(f.errors,[]);
+ }finally{await flush();w.close()}
+});
+
+test('a deferred avatar action changes the real role only when its reply is delivered',{skip:!JSDOM},async()=>{
+ const f=boot({char:0,user:0,users:[{name:'用户',avatar:'user'}],characters:[{name:'角色',avatar:'before',chatSettings:{userIndex:0}}],messages:{},settings:{}}),w=f.w;
+ try{
+  w.eval(`state.messages[key()]=[{mine:true,type:'image',imageData:'data:image/png;base64,YQ==',createdAt:1}];pendingReplyKeys.add(key());
+   window.avatarTimers=[];const nativeTimer=window.setTimeout;window.setTimeout=(fn,delay,...args)=>{if(delay===0||delay===3000){avatarTimers.push(fn);return 90000+avatarTimers.length}return nativeTimer(fn,delay,...args)};
+   sendOnlineMessage=async({thread})=>{const parsed=parseRoleActions('[[IRIS_ACTION {"type":"change_avatar","imageId":"image-0"}]]',thread,[],{},{enabled:true,roleIndex:0,userIndex:0});thread.push({mine:false,text:'换好了'},...parsed.actions);return true};
+   maybeSummarizeOnlineMemory=async()=>{};syncChatTravelMap=async()=>{};scheduleChatReply();`);
+  w.avatarTimers.shift()();await flush();assert.equal(w.eval('chars[0].avatar'),'before');
+  w.avatarTimers.shift()();await flush();assert.equal(w.eval('chars[0].avatar'),'data:image/png;base64,YQ==');
+  assert.equal(f.snapshots.at(-1).characters[0].avatar,'data:image/png;base64,YQ==');assert.deepEqual(f.errors,[]);
+ }finally{await flush();w.close()}
+});
+
 test('online replies show typing immediately and deliver bubbles at fixed three-second intervals',{skip:!JSDOM},async()=>{
  const f=boot({char:0,user:0,users:[{name:'用户'}],characters:[{name:'甲'}],messages:{},settings:{}});
  try{

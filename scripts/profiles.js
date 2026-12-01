@@ -63,6 +63,7 @@ function drawProfileList() {
     const index = Number(button.dataset.userSelect);
     if (!profileDrafts[index].name.trim()) { profilePage = index; drawProfile(); profileDialog.querySelector('[name="name"]').focus(); return; }
     state.users = profileDrafts.map(profile => ({...profile,name:profile.name.trim(),nickname:profile.nickname.trim()}));
+    notifyCoupleAvatarChanges();
     state.user = index;
     save();
     render();
@@ -173,6 +174,7 @@ function drawProfile() {
     if(pendingPortraits){profileNotice('头像处理中，请稍候');return}
     if(!user.name.trim()){profileNotice('请先填写名字');form.elements.name.focus();return}
     state.users[profilePage]={...user,name:user.name.trim(),nickname:user.nickname.trim()};
+    notifyCoupleAvatarChanges();
     save();render();profileNotice('资料已保存');
   };
   form.onsubmit = event => {
@@ -189,6 +191,7 @@ function drawProfile() {
       return;
     }
     state.users = profileDrafts.map(profile => ({...profile,name:profile.name.trim(),nickname:profile.nickname.trim()}));
+    notifyCoupleAvatarChanges();
     state.user = profilePage;
     save();
     render();

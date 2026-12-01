@@ -65,6 +65,7 @@ function personaRequests(){
  });
  vm.runInContext([
   sourceBetween('function lifeUserKey(','function lifeSources('),
+  sourceBetween('function roleDisplayName(','function parseRoleActions('),
   sourceBetween('function crossChannelMemoryContext(','function smsMessageTime('),
   sourceBetween('async function requestSmsRoleReply(','function sendBlockedProactiveSms('),
   sourceBetween('function buildOnlineSystemPrompt(','function inspectOfflineParagraphPreviews('),
