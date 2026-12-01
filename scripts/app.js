@@ -3401,21 +3401,33 @@ function smsUserIndexForRole(roleIndex){const selected=chars[roleIndex]?.chatSet
 function smsContacts(){return chars.map((character,roleIndex)=>({character,roleIndex,userIndex:smsUserIndexForRole(roleIndex)})).filter(contact=>contact.character?.phoneNumber&&contact.userIndex===state.user)}
 function crossChannelMemoryContext(roleIndex,userIndex,targetChannel,excludeLatestOnlineTurn=false){
  const role=chars[roleIndex];if(!role)return'';
- // Match user-scoped memories to this conversation, including background SMS requests.
- const bound=state.users[userIndex];
- const roleSettings=role.chatSettings||{},memory=roleSettings.memory||{},entries=Array.isArray(memory.entries)?memory.entries.filter(entry=>(entry.scope==='online'||entry.scope==='shared')&&(!entry.userId||entry.userId===lifeUserKey(bound))).slice(0,Math.max(0,Number(memory.recentLongCount)||5)):[];
+ const roleSettings=role.chatSettings||{};
  let onlineThread=state.messages[`${roleIndex}-${userIndex}-chat`]||[];
  if(excludeLatestOnlineTurn){const lastUser=onlineThread.findLastIndex(message=>message.mine);if(lastUser>=0)onlineThread=onlineThread.slice(0,lastUser)}
  const online=onlineThread.filter(message=>!message.deliveryFailed&&message.type!=='call-summary'&&String(message.text||'').trim()).slice(-12).map(message=>`${message.mine?'用户':role.name||'角色'}：${String(message.text).trim().slice(0,700)}`);
  const sms=smsThreadMessages(roleIndex,userIndex).filter(message=>String(message.text||'').trim()).slice(-12).map(message=>`${message.mine?'用户':role.name||'角色'}：${String(message.text).trim().slice(0,700)}`);
  const sections=[];
  if(targetChannel==='sms'){
+  const {summaryText,entries}=onlinePromptMemory(roleSettings,state.users[userIndex]);
   if(roleSettings.userExperience)sections.push(`双方经历与关系补充：\n${roleSettings.userExperience}`);
-  if(memory.enabled&&memory.summaryText)sections.push(`线上长期记忆摘要：\n${memory.summaryText}`);
-  if(memory.enabled&&entries.length)sections.push(`线上与共同记忆条目：\n${entries.map(entry=>`- ${entry.title||'记忆'}：${entry.content||''}`).join('\n')}`);
+  if(summaryText)sections.push(`线上长期记忆摘要：\n${summaryText}`);
+  if(entries.length)sections.push(`线上与共同记忆条目：\n${entries.map(entry=>`- ${entry.title||'记忆'}：${entry.content||''}`).join('\n')}`);
   if(online.length)sections.push(`最近线上聊天（发送失败的内容已略去）：\n${online.join('\n')}`);
  }else if(sms.length)sections.push(`最近短信往来：\n${sms.join('\n')}`);
  return sections.length?`【跨渠道记忆参考】\n线上聊天与短信属于不同渠道。以下内容只用于延续共同事实和关系，不代表角色能知道消息是否已读；不要把另一渠道的内容说成当前渠道刚发生的内容。\n${sections.join('\n\n')}`:'';
+}
+function onlinePromptMemory(roleSettings,bound){
+ const memory=roleSettings.memory;
+ if(!memory?.enabled)return {summaryText:'',entries:[]};
+ const userId=lifeUserKey(bound);
+ const pairSummary=userId?roleSettings.lifeMemory?.[userId]?.summaryState:null;
+ // An empty pair summary is an explicit clear. A role-wide mirror needs a matching owner.
+ const summaryText=typeof pairSummary?.summaryText==='string'?pairSummary.summaryText:
+  userId&&memory.summaryUserId===userId&&typeof memory.summaryText==='string'?memory.summaryText:'';
+ const entries=Array.isArray(memory.entries)?memory.entries
+  .filter(entry=>entry&&(entry.scope==='online'||entry.scope==='shared')&&(!entry.userId||entry.userId===userId))
+  .slice(0,Math.max(0,Number(memory.recentLongCount)||5)):[];
+ return {summaryText,entries};
 }
 function smsMessageTime(timestamp){if(!timestamp)return'';return new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit'}).format(new Date(timestamp))}
 const smsReactions=[['heart','♥'],['like','赞'],['dislike','踩'],['hug','抱抱'],['exclaim','惊讶'],['question','疑问']];
@@ -5856,7 +5868,9 @@ function marketStoryContext(character,userIndex,threadItems=[]){
  return `\n\n【购物与物品连续性｜仅当前面具和当前角色】\n${JSON.stringify({orders,itemsHeldByUser:heldByUser,itemsHeldByCharacter:heldByRole})}\n只依据已记录的订单状态和持有记录叙事。运输中不等于收到；送达的赠礼只有 giftReaction 为 accepted 才表示已经接受，不能提前写成正在使用或佩戴。不要替用户签收、使用、转赠或丢弃物品。只在当前场景自然相关时提及，不读取其他面具的记录。`;
 }
 function buildOnlineSystemPrompt({character,bound,roleSettings,thread,temporalContext=''}){
- const roleIndex=chars.indexOf(character),userIndex=Number.isInteger(roleSettings.userIndex)&&state.users[roleSettings.userIndex]?roleSettings.userIndex:state.user,crossChannelContext=crossChannelMemoryContext(roleIndex,userIndex,'online'),characterName=character?.name||'角色',userName=bound?.nickname||bound?.name||'用户',roleCurrency=characterTransferCurrency(character),roleResidence=characterResidence(character),worldbooks=worldBookPromptValues(character,roleSettings,'online'),baseMemory=roleSettings.memory||{},pairSummary=window.IrisLifeMemory?lifeSlot(character,bound)?.summaryState:null,memory={...baseMemory,...(pairSummary||{}),...(!pairSummary&&baseMemory.summaryUserId&&baseMemory.summaryUserId!==lifeUserKey(bound)?{summaryText:''}:{})},entries=Array.isArray(memory.entries)?memory.entries.filter(entry=>entry.scope==='online'||entry.scope==='shared').slice(0,Math.max(0,Number(memory.recentLongCount)||5)):[],stickerCatalog=enabledRoleStickers(roleSettings),stickerNames=stickerCatalog.map(item=>item.text),priorReflection=[...thread].reverse().find(message=>!message.mine&&message.reflection)?.reflection,onlineThreadKey=`${roleIndex}-${userIndex}-chat`,roleId=invitationRoleId(character),pendingInvitations=Object.values(state.invitations).filter(invite=>invite?.sourceThreadKey===onlineThreadKey&&invite.characterId===roleId&&['pending','accepted','generation_failed','declined'].includes(invite.status)).map(invite=>({id:invite.id,intent:invite.intent,timeText:invite.timeText||'待定',placeText:invite.placeText||'待定',status:invite.status}));
+ const roleIndex=chars.indexOf(character),boundIndex=bound?state.users.indexOf(bound):-1;
+ const userIndex=boundIndex>=0?boundIndex:(Number.isInteger(roleSettings.userIndex)&&state.users[roleSettings.userIndex]?roleSettings.userIndex:state.user);
+ const crossChannelContext=boundIndex>=0?crossChannelMemoryContext(roleIndex,boundIndex,'online'):'',characterName=character?.name||'角色',userName=bound?.nickname||bound?.name||'用户',roleCurrency=characterTransferCurrency(character),roleResidence=characterResidence(character),worldbooks=worldBookPromptValues(character,roleSettings,'online'),{summaryText,entries}=onlinePromptMemory(roleSettings,bound),stickerCatalog=enabledRoleStickers(roleSettings),stickerNames=stickerCatalog.map(item=>item.text),priorReflection=[...thread].reverse().find(message=>!message.mine&&message.reflection)?.reflection,onlineThreadKey=`${roleIndex}-${userIndex}-chat`,roleId=invitationRoleId(character),pendingInvitations=Object.values(state.invitations).filter(invite=>invite?.sourceThreadKey===onlineThreadKey&&invite.characterId===roleId&&['pending','accepted','generation_failed','declined'].includes(invite.status)).map(invite=>({id:invite.id,intent:invite.intent,timeText:invite.timeText||'待定',placeText:invite.placeText||'待定',status:invite.status}));
  const context=[
   `【当前角色资料】\n姓名：${characterName}\n性别：${character?.gender||'未设定'}\n生日：${character?.birthday||'未设定'}\n生活地区：${roleResidence||'资料未明确'}\n角色设定：${character?.details||character?.desc||'未补充'}`,
   `【角色转账货币】\n根据当前角色资料推断的本地货币代码：${roleCurrency}。角色转账金额以此货币计价；用户转账仍以人民币 CNY 计价。没有明确所在地时采用 CNY。不要自行改写货币或虚构汇率。`,
@@ -5879,8 +5893,8 @@ function buildOnlineSystemPrompt({character,bound,roleSettings,thread,temporalCo
   ifDreamContext(character,'online',bound),
   marketChatContext(character,userIndex),
   window.IrisNovelInvestmentCore?.context(state,character,bound,thread)||'',
-  memory.enabled&&memory.summaryText?`【当前角色的线上长期记忆摘要】\n${memory.summaryText}`:'',
-  memory.enabled&&entries.length?`【当前角色的线上记忆条目】\n${entries.map(entry=>`- ${entry.title||'记忆'}：${entry.content||''}`).join('\n')}`:''
+  summaryText?`【当前角色的线上长期记忆摘要】\n${summaryText}`:'',
+  entries.length?`【当前角色的线上记忆条目】\n${entries.map(entry=>`- ${entry.title||'记忆'}：${entry.content||''}`).join('\n')}`:''
  ].filter(Boolean).join('\n\n');
  const instructions=`【身份与会话范围】
 Iris 是承载这段聊天的媒介，不是额外加入对话的人。你只以当前选中的角色身份，与当前绑定的用户进行线上私聊。只依据上方当前角色、当前用户、当前角色的记忆与世界书、已注入的当前角色 IF 梦境，以及本请求附带的这段聊天记录作答。不得把其他角色、其他用户或线下故事中的人物、记忆、关系和事件带入本对话；当前角色已注入的 IF 梦境可以作为梦境记忆回应，但不能当作现实经历。
