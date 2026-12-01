@@ -31,6 +31,8 @@ test('couple agreement requires user evidence and avatar changes notify only the
  c.state.users[1].avatar='changed-other';c.notifyCoupleAvatarChanges();assert.equal(calls.length,0);
  user.avatar='changed-user';c.notifyCoupleAvatarChanges();assert.equal(calls.length,1);assert.match(thread.at(-1).text,/更换了头像/);
  c.notifyCoupleAvatarChanges();assert.equal(calls.length,1);assert.match(c.roleAvatarPrompt(role,user,thread),/用户已换掉/);
+ assert.equal(c.parseAvatarAction({type:'couple_avatar',enabled:true,userQuote:thread.at(-1).text},thread,scope),null);
+ assert.equal(c.parseAvatarAction({type:'couple_avatar',enabled:true,userQuote:thread[0].text},thread,scope),null);
  user.avatar='original-user';c.notifyCoupleAvatarChanges();assert.equal(calls.length,2);assert.match(thread.at(-1).text,/重新换回/);
  c.commitRoleAvatarAction(role,user,thread,{avatarAction:{kind:'couple',enabled:false}});user.avatar='new';c.notifyCoupleAvatarChanges();assert.equal(calls.length,2);
 });

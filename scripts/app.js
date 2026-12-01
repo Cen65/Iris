@@ -2296,7 +2296,8 @@ function parseAvatarAction(action,thread,scope){
  }
  if(action.type!=='couple_avatar'||typeof action.enabled!=='boolean')return null;
  const quote=typeof action.userQuote==='string'?action.userQuote.trim().slice(0,500):'';
- if(action.enabled&&(!/情头|情侣头像/.test(quote)||!thread.slice(-16).some(message=>message.mine&&String(message.text||'').includes(quote))))return null;
+ // A profile-change event is evidence of a change, never renewed consent to use couple avatars.
+ if(action.enabled&&(thread.at(-1)?.type==='avatar-event'||!/情头|情侣头像/.test(quote)||!thread.slice(-16).some(message=>message.mine&&(!message.type||message.type==='text')&&String(message.text||'').includes(quote))))return null;
  return{kind:'couple',enabled:action.enabled};
 }
 function commitRoleAvatarAction(character,user,thread,message){
