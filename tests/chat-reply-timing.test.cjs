@@ -24,6 +24,9 @@ test('193-round memory page can retry and display a real saved summary after ref
   w.eval(`messages()[1].reflection={thought:'迟到的心声'};messages().push({mine:true,text:'新消息',createdAt:387})`);finish();await flush();
   assert.match(w.document.querySelector('.memory-summary-card').textContent,/已整理 193 轮/);assert.match(w.document.querySelector('.memory-summary-card').textContent,/已保存的长期记忆摘要/);
   assert.match(f.snapshots.at(-1).characters[0].chatSettings.memory.summaryText,/长期记忆摘要/);assert.deepEqual(f.errors,[]);
+  w.document.querySelector('.memory-settings-fold').open=true;
+  w.document.querySelector('[data-memory-history]').click();
+  assert.match(w.document.querySelector('#onlineMemoryHistory .memory-history-item p').textContent,/已保存的长期记忆摘要/);
  }finally{await flush();w.close()}
 });
 
@@ -90,4 +93,47 @@ test('online replies show typing immediately and deliver bubbles at fixed three-
   assert.equal(f.w.eval('messages()[0].replyVersions[0][1].reflection.thought'),'后台生成的心声');
   assert.deepEqual(f.errors,[]);
  }finally{f.w.close()}
+});
+
+test('remembered summary history opens read-only, newest first, for a single role and mask',{skip:!JSDOM},async()=>{
+ const f=boot({char:0,user:0,users:[{name:'面具 A',irisLifeMemoryId:'mask-a'},{name:'面具 B',irisLifeMemoryId:'mask-b'}],characters:[{name:'角色 A',chatSettings:{userIndex:0}},{name:'角色 B',chatSettings:{userIndex:0}}],messages:{},settings:{}}),w=f.w;
+ try{
+  w.eval(`const a={createdAt:1,mine:true,text:'虚构原话'};
+   state.messages['0-0-chat']=[a];
+   const fromA=window.IrisLifeMemory.sourceId(a);
+   chars[0].chatSettings.lifeMemory={
+    'mask-a':{archives:[{content:'较早摘要',createdAt:1000},{content:'已删聊天来源',createdAt:2000,sourceIds:['gone']},{content:'欧坤表示 OK <strong>纯文字</strong>',createdAt:3000,sourceIds:[fromA]}]},
+    'mask-b':{archives:[{content:'另一面具摘要',createdAt:4000}]}
+   };
+   chars[1].chatSettings.lifeMemory={'mask-a':{archives:[{content:'另一角色摘要',createdAt:5000}]}};
+   openModeSettings();onlineSettingsTab='memory';refreshSettings();`);
+  const button=()=>w.document.querySelector('[data-memory-history]'),region=()=>w.document.querySelector('#onlineMemoryHistory');
+  w.document.querySelector('.memory-settings-fold').open=true;
+  assert.equal(button().nextElementSibling.hasAttribute('data-memory-save'),true);
+  assert.equal(region().hidden,true);
+  await flush();const saves=f.snapshots.length;
+  button().click();await flush();
+  assert.equal(button().getAttribute('aria-expanded'),'true');
+  assert.equal(region().hidden,false);
+  assert.deepEqual(Array.from(region().querySelectorAll('.memory-history-item > p'),p=>p.textContent),['欧坤表示 OK <strong>纯文字</strong>','较早摘要']);
+  assert.equal(region().querySelector('details p strong'),null);
+  assert.equal(region().querySelector('details').open,false);
+  region().querySelector('details').open=true;
+  assert.equal(f.snapshots.length,saves);
+  button().click();assert.equal(region().hidden,true);assert.equal(region().textContent,'');
+  w.eval("chars[0].chatSettings.userIndex=1;state.user=1;refreshSettings()");
+  w.document.querySelector('.memory-settings-fold').open=true;
+  button().click();
+  assert.match(region().textContent,/另一面具摘要/);
+  assert.doesNotMatch(region().textContent,/欧坤|另一角色摘要/);
+  w.eval("state.char=1;state.user=0;refreshSettings()");
+  w.document.querySelector('.memory-settings-fold').open=true;
+  button().click();
+  assert.match(region().textContent,/另一角色摘要/);
+  w.eval("chars[1].chatSettings.lifeMemory['mask-a'].archives=[];refreshSettings()");
+  w.document.querySelector('.memory-settings-fold').open=true;
+  button().click();
+  assert.match(region().textContent,/还没有线上摘要存档/);
+  assert.deepEqual(f.errors,[]);
+ }finally{await flush();w.close()}
 });

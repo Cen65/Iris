@@ -7,6 +7,7 @@ const pages=[
  {id:'storage/local',label:'备份',title:'本地备份',description:'保存你的资料，或从备份中恢复。',color:'orange',glyph:'<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9m-10 4h6"/>'},
  {id:'storage/github',label:'同步',title:'云端同步',description:'通过 GitHub 私有仓库备份资料。',color:'cyan',glyph:'<path d="M6 17a5 5 0 1 1 1-9.9A6 6 0 0 1 19 9a4 4 0 0 1 0 8M12 21V11m-3 3 3-3 3 3"/>'},
  {id:'background',label:'后台',title:'后台运行',description:'管理离开页面后的运行方式。',color:'indigo',glyph:'<path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/>'},
+ {id:'assistant',label:'助手',title:'Iris 小助手',description:'选择是否显示内置小助手。',color:'blue',glyph:'<path d="M5 5h14v11h-8l-4 4v-4H5Z"/><path d="M9 10h6"/>'},
  {id:'deploy',label:'部署',title:'自助部署',description:'连接自己的 Cloudflare 后端。',color:'blue',glyph:'<path d="M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6"/>'},
  {id:'version',label:'关于',title:'关于 Iris',description:'版本信息与软件更新。',color:'gray',glyph:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.5" r=".8" fill="currentColor" stroke="none"/>'}
 ];

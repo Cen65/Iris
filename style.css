@@ -9265,3 +9265,16 @@ body[data-iris-appearance="apple"] #featureScreen.apple-business .perfumery-curr
 body[data-iris-appearance="apple"] #featureScreen.apple-business .perfumery-topbar-user{
  top:0;
 }
+
+
+/* Read-only archive inside the online memory settings. */
+.memory-settings-actions:has(.memory-history-button),
+#settingsScreen.apple-role-settings .memory-settings-actions:has(.memory-history-button){flex-wrap:wrap;justify-content:flex-end}
+.memory-history-panel{margin:10px 0 0;padding:12px;border:1px solid #e7e7e7;border-radius:12px}
+.memory-history-panel[hidden]{display:none}
+.memory-history-help{margin:0;color:#666;font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+.memory-history-list{display:grid;gap:6px;margin-top:8px}
+.memory-history-item{min-width:0;border-bottom:1px solid #ececec}
+.memory-history-item>summary{padding:8px 2px;font-size:12px;cursor:pointer}
+.memory-history-item>summary small{margin-inline-start:8px;color:#666}
+.memory-history-item>p{margin:0;padding:3px 2px 9px;font-size:13px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}

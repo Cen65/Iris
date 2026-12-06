@@ -8,7 +8,7 @@ const characterPhonePending = new Set();
 
 function openCharacterActionPicker(title,roleIndices,onSelect) {
   characterDrafts=chars.map(c=>({...c}));
-  characterDialog.innerHTML=characterHeader(title)+`<div class="character-list" aria-label="选择角色">${roleIndices.map(index=>{const role=chars[index];return `<div class="character-row"><button type="button" class="character-row-main" data-role-action="${index}">${avatar(role)}<span class="character-row-info"><strong><span class="roster-name">${esc(roleDisplayName(role))}</span></strong><small>${esc([role.gender,role.birthday].filter(Boolean).join(' · ')||'选择此角色')}</small></span>${state.char===index?'<span class="character-current">当前</span>':icon('arrow')}</button></div>`}).join('')}</div><p class="character-feedback" role="status">选择一个角色继续</p>`;
+  characterDialog.innerHTML=characterHeader(title)+`<div class="character-list" aria-label="选择角色">${roleIndices.filter(index=>isVisibleCharacter(chars[index])).map(index=>{const role=chars[index];return `<div class="character-row"><button type="button" class="character-row-main" data-role-action="${index}">${avatar(role)}<span class="character-row-info"><strong><span class="roster-name">${esc(roleDisplayName(role))}</span></strong><small>${esc([role.gender,role.birthday].filter(Boolean).join(' · ')||'选择此角色')}</small></span>${state.char===index?'<span class="character-current">当前</span>':icon('arrow')}</button></div>`}).join('')}</div><p class="character-feedback" role="status">选择一个角色继续</p>`;
   bindCharacterClose();characterDialog.querySelector('#characterBack').hidden=true;
   characterDialog.querySelectorAll('[data-role-action]').forEach(button=>button.onclick=()=>{const index=Number(button.dataset.roleAction);characterDialog.close();onSelect?.(index)});
   if(!characterDialog.open)characterDialog.showModal();characterDialog.focus();$('#characters').setAttribute('aria-expanded','true');
@@ -55,6 +55,7 @@ async function generateCharacterPhone(character) {
 }
 async function deleteCharacterAt(index) {
   const character=characterDrafts[index];
+  if(!character||character.builtinRole==='iris-assistant')return;
   if(!(window.IrisSettingsAppearance?.isNingguang?.()?await window.IrisSettingsAppearance.confirm(`确定删除“${character.name.trim()||'未命名角色'}”吗？该角色的聊天记录也会删除。此操作无法撤销。`):confirm(`确定删除“${character.name.trim()||'未命名角色'}”吗？该角色的聊天记录也会删除。此操作无法撤销。`)))return;
   if(index<chars.length)removeLocalIdentity('role',index);
   characterDrafts.splice(index,1);
@@ -85,8 +86,9 @@ function drawGroupChatEntry() {
 }
 function drawCharacterList(scrollTop=characterDialog.querySelector('.character-list')?.scrollTop||0) {
   characterConversationTab='private';
+  const visibleDrafts=characterDrafts.map((c,i)=>({c,i})).filter(({c})=>isVisibleCharacter(c));
   characterDialog.innerHTML=characterHeader('my characters')+characterConversationTabs()+`
-    <div class="character-list${characterDrafts.length?'':' is-empty'}" aria-label="角色列表">${characterDrafts.length?'':`<div class="empty-characters"><span>${icon('user')}</span><strong>还没有角色</strong><small>手动新建一个角色</small></div>`}${characterDrafts.map((c,i)=>`<div class="character-row"><button type="button" class="character-row-main" data-role="${i}">${avatar(c)}<span class="character-row-info"><strong><span class="roster-name">${esc(roleDisplayName(c))}</span></strong><small>${esc([c.gender,c.birthday].filter(Boolean).join(' · ')||'点击查看角色资料')}</small>${c.phoneNumber?`<small class="roster-phone">${esc([c.phoneCarrier,c.phoneNumber].filter(Boolean).join(' '))}</small>`:''}</span>${state.char===i?'<span class="character-current">当前</span>':icon('arrow')}</button>${c.builtinRole==='iris-assistant'?'<span class="character-current character-builtin-label">内置助手</span>':`${c.phoneNumber?'':`<button type="button" class="character-phone-action" data-character-phone="${i}" ${characterPhonePending.has(i)?'disabled':''}>${characterPhonePending.has(i)?'开通中…':'开通号码'}</button>`}<button type="button" class="character-row-delete" data-delete-role="${i}" aria-label="删除${esc(c.name||'未命名角色')}" ${characterPhonePending.size?'disabled':''}>删除</button>`}</div>`).join('')}</div>
+    <div class="character-list${visibleDrafts.length?'':' is-empty'}" aria-label="角色列表">${visibleDrafts.length?'':`<div class="empty-characters"><span>${icon('user')}</span><strong>还没有角色</strong><small>手动新建一个角色</small></div>`}${visibleDrafts.map(({c,i})=>`<div class="character-row"><button type="button" class="character-row-main" data-role="${i}">${avatar(c)}<span class="character-row-info"><strong><span class="roster-name">${esc(roleDisplayName(c))}</span></strong><small>${esc([c.gender,c.birthday].filter(Boolean).join(' · ')||'点击查看角色资料')}</small>${c.phoneNumber?`<small class="roster-phone">${esc([c.phoneCarrier,c.phoneNumber].filter(Boolean).join(' '))}</small>`:''}</span>${state.char===i?'<span class="character-current">当前</span>':icon('arrow')}</button>${c.builtinRole==='iris-assistant'?'<button type="button" class="character-row-delete" data-hide-iris-assistant aria-label="隐藏 Iris 小助手">隐藏</button>':`${c.phoneNumber?'':`<button type="button" class="character-phone-action" data-character-phone="${i}" ${characterPhonePending.has(i)?'disabled':''}>${characterPhonePending.has(i)?'开通中…':'开通号码'}</button>`}<button type="button" class="character-row-delete" data-delete-role="${i}" aria-label="删除${esc(c.name||'未命名角色')}" ${characterPhonePending.size?'disabled':''}>删除</button>`}</div>`).join('')}</div>
     <div class="character-import-actions"><button type="button" id="importCharacter">${icon('plus')}<span>导入角色</span></button><button type="button" id="newCharacter">手动新建</button></div>
     <button type="button" class="character-header-arrange" id="arrangeHeaderAvatars">编辑顶部头像排列</button>
     <input id="characterFile" type="file" accept=".txt,.docx" hidden>
@@ -105,6 +107,12 @@ function drawCharacterList(scrollTop=characterDialog.querySelector('.character-l
       const savedPhone={phoneCarrier:phone.carrier,phoneNumber:phone.number};Object.assign(session[index],savedPhone);if(chars[index])Object.assign(chars[index],savedPhone);state.characters=chars;characterImportNote=`已为${session[index].name||'角色'}开通号码`;save();
     }catch(error){if(characterDrafts===session)characterImportNote=`号码开通失败：${error.message||'请检查 API 后重试'}`}
     finally{characterPhonePending.delete(index);if(characterDrafts===session)drawCharacterList()}
+  });
+  characterDialog.querySelector('[data-hide-iris-assistant]')?.addEventListener('click',()=>{
+    setIrisAssistantHidden(true);
+    drawCharacterList();
+    characterNotice('已隐藏 Iris 小助手，可在全局设置 → 小助手恢复');
+    (characterDialog.querySelector('[data-role]')||characterDialog.querySelector('#newCharacter'))?.focus();
   });
   characterDialog.querySelectorAll('[data-delete-role]').forEach(button=>button.onclick=()=>deleteCharacterAt(+button.dataset.deleteRole));
   document.getElementById('newCharacter').onclick=()=>{
@@ -126,6 +134,7 @@ function drawCharacterList(scrollTop=characterDialog.querySelector('.character-l
   };
 }
 function drawCharacterEditor(index) {
+  if(!isVisibleCharacter(characterDrafts[index]))return;
   characterPage=index;const c=characterDrafts[index];
   characterDialog.innerHTML=characterHeader('my little devil')+`
     <form id="characterForm">
