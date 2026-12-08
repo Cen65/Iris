@@ -45,6 +45,12 @@ async function embed(config,texts,fetcher=fetch){
  if(vectors.filter(Boolean).length!==texts.length||vectors.some(x=>x.length!==vectors[0].length))throw Error('向量 API 返回维度不一致');return vectors;
  }catch(error){if(error.name==='AbortError')throw Error('向量 API 请求超时');throw error}finally{clearTimeout(timer)}
 }
+function recallText(documents,query,count){
+ const terms=text=>{const normalized=String(text).toLowerCase(),tokens=normalized.match(/[a-z0-9]{2,}|[\u3400-\u9fff]+/g)||[];return new Set(tokens.flatMap(token=>/^[\u3400-\u9fff]+$/.test(token)?Array.from({length:Math.max(0,token.length-1)},(_,index)=>token.slice(index,index+2)):token))};
+ const requested=terms(query);if(!requested.size||!count)return[];
+ // Local keyword recall is a fallback over saved evidence, not generated new memories.
+ return documents.map((document,index)=>{const words=terms(document.text);return{...document,score:[...requested].filter(term=>words.has(term)).length,index}}).filter(document=>document.score>0).sort((a,b)=>b.score-a.score||b.index-a.index).slice(0,count);
+}
 async function recall(config,cache,documents,query,count,fetcher=fetch){
  const signature=hash(JSON.stringify([config.url,config.model,config.key||'']));if(cache.signature!==signature){cache.signature=signature;cache.documents={}}
  cache.documents||={};const docs=documents.filter(x=>x.text).slice(-200),live=new Set(docs.map(x=>x.id));for(const id of Object.keys(cache.documents))if(!live.has(id))delete cache.documents[id];
@@ -55,5 +61,5 @@ async function recall(config,cache,documents,query,count,fetcher=fetch){
  const incompatible=docs.filter(x=>cache.documents[x.id].vector.length!==queryVector.length);if(incompatible.length){cache.documents={};throw Error('向量模型维度发生变化，请重试以重建记忆索引')}
  return docs.map(x=>({...x,score:cosine(cache.documents[x.id].vector,queryVector)})).filter(x=>x.score>=.25).sort((a,b)=>b.score-a.score).slice(0,count);
 }
-const api={hash,sourceId,normalize,reconcile,due,forget,apply,endpoint,vector,cosine,embed,recall};root.IrisLifeMemory=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
+const api={hash,sourceId,normalize,reconcile,due,forget,apply,endpoint,vector,cosine,embed,recallText,recall};root.IrisLifeMemory=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);
