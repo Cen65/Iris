@@ -1322,7 +1322,11 @@ function openMessageEditor(index){
  $('#messageEditForm').onsubmit=event=>{event.preventDefault();const form=event.currentTarget,current=messages()[index];if(!current)return;const next=form.elements.text.value.trim();if(!next){toast('消息内容不能为空');return}current.text=next;if(translation)current.translation=form.elements.translation.value.trim();invalidateDeletedContentFromMemory();closeSheet();activeMessageActionIndex=null;save();render();toast('消息已更新')};
 }
 function invalidateDeletedContentFromMemory(){
- if(state.offline)return;const role=chars[state.char];if(!role)return;role.chatSettings||={};const user=state.users[role.chatSettings.userIndex];if(user&&window.IrisLifeMemory){const slot=lifeSlot(role,user);slot.summaryState={};slot.archives=[];slot.vectorCache={};window.IrisLifeMemory.reconcile(slot,messages());slot.revision++}const memory={...defaultOnlineMemory,...(role.chatSettings.memory||{})};
+ if(state.offline)return;const role=chars[state.char];if(!role)return;role.chatSettings||={};const user=state.users[role.chatSettings.userIndex];if(user&&window.IrisLifeMemory){const slot=lifeSlot(role,user);slot.summaryState={};
+ // Editing a later message must not erase older summaries whose sources still exist.
+ const liveSources=new Set(messages().map(window.IrisLifeMemory.sourceId));
+ slot.archives=(slot.archives||[]).filter(entry=>!entry.sourceIds||Array.isArray(entry.sourceIds)&&entry.sourceIds.every(id=>liveSources.has(id)));
+ slot.vectorCache={};window.IrisLifeMemory.reconcile(slot,messages());slot.revision++}const memory={...defaultOnlineMemory,...(role.chatSettings.memory||{})};
  if(memory.summaryText||Number(memory.summaryThroughRound)>0){memory.summaryText='';memory.summaryThroughRound=0;memory.summaryUpdatedAt=0;memory.summaryError='';role.chatSettings.memory=memory;toast('自动记忆摘要已清空，后续总结将按当前聊天记录重新生成')}
 }
 function removeMessagesByIndices(indices){
