@@ -158,3 +158,21 @@ test('long chat pages keep absolute indices, let users return to latest and neve
   assert.equal(JSON.stringify(rows),original);assert.deepEqual(f.errors,[]);
  }finally{await flush();w.close()}
 });
+
+test('local backup shows migration actions only when available and cancellation leaves data untouched',{skip:!JSDOM},async()=>{
+ const f=boot({char:0,user:0,users:[{name:'用户'}],characters:[{name:'角色',chatSettings:{userIndex:0}}],messages:{},settings:{}}),w=f.w;
+ try{
+  let restores=0;
+  w.IrisStorage.recoveryInfo=async()=>({time:Date.now(),undo:true});
+  w.IrisStorage.restoreMigration=async()=>{restores++};
+  w.IrisSettingsAppearance.confirm=async()=>false;
+  w.eval("openSettings();systemSettingsTab='storage';storageConnectionTab='local';refreshSettings()");
+  await flush();
+  const buttons=[...w.document.querySelectorAll('#chatRecoveryActions button')];
+  assert.deepEqual(buttons.map(x=>x.textContent),['恢复升级前的数据','撤销上次恢复']);
+  await buttons[0].onclick();assert.equal(restores,0);
+  w.IrisStorage.recoveryInfo=async()=>null;w.eval('refreshSettings()');await flush();
+  assert.equal(w.document.querySelectorAll('#chatRecoveryActions button').length,0);
+  assert.deepEqual(f.errors,[]);
+ }finally{await flush();w.close()}
+});

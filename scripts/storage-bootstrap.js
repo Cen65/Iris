@@ -1,5 +1,5 @@
 (() => {
-  const query = (window.IRIS_RELEASE ? `?iris-release=${encodeURIComponent(window.IRIS_RELEASE)}` : '?v=6.0.0-r2') + '&ui=settings-refined-r140' + (window.location?.protocol === 'file:' ? '&iris-local=' + Date.now() : '');
+  const query = (window.IRIS_RELEASE ? `?iris-release=${encodeURIComponent(window.IRIS_RELEASE)}` : '?v=6.0.0-r3') + '&ui=settings-refined-r141' + (window.location?.protocol === 'file:' ? '&iris-local=' + Date.now() : '');
   const legacyKey = 'iris-v1';
   const databaseName = 'iris-local-data';
   const storeName = 'app-state';
@@ -146,16 +146,56 @@
     generation=raw.generation;committed=pendingPages=pages;
     return root;
   }
-  async function writeMain(db,{root,pages,threads}){
+  const originalKey='recovery-before-chat-pages',undoKey='recovery-before-chat-restore';
+  let restoring=false;
+  function progress(label){
+    const panel=document.getElementById('irisBootScreen');
+    if(!panel)return;
+    let note=document.getElementById('chatMigrationStatus');
+    if(!note){
+      note=document.createElement('p');note.id='chatMigrationStatus';
+      note.style.cssText='text-align:center;padding:16px;font-size:14px;line-height:1.8;white-space:pre-line';
+      (panel.firstElementChild||panel).append(note);
+    }
+    note.textContent=label+'\n请保持页面打开，完成后会自动进入。';
+  }
+  function verifySnapshot(source,{root,pages,threads}){
+    const reconstructed={...root,messages:{...root.messages}};
+    for(const meta of threads){
+      const rows=new Array(meta.length);
+      meta.keys.forEach((id,i)=>{
+        const part=pages.get(id).rows;
+        for(const k of Object.keys(part))rows[i*pageSize+Number(k)]=part[k];
+      });
+      Object.defineProperty(reconstructed.messages,meta.name,{enumerable:true,value:rows});
+    }
+    if(!equalValue(source,reconstructed))throw Error('聊天内容、数量或归属校验失败，原数据已保留。');
+  }
+  async function writeMain(db,{root,pages,threads},options={}){
+    const migrating=!generation&&threads.length>0;
+    const verify=migrating||options.undo!==undefined;
     if(!threads.length&&!generation)return writeState(db,root);
     const started=performance.now(), assets=new Map(),updates=new Map();
     const pack=async value=>{
       if(!window.IrisMediaStorage)return value;
       const packed=await window.IrisMediaStorage.pack(value);
+      if(verify&&packed.value?.format==='iris-local-media'){
+        const restored=await window.IrisMediaStorage.unpack(packed.value,id=>packed.assets.get(id));
+        if(!equalValue(value,restored))throw Error('图片与聊天内容校验失败，原数据已保留。');
+      }
       for(const [id,data] of packed.assets)assets.set(id,data);
       return packed.value;
     };
-    for(const [id,page] of pages)if(page!==committed.get(id))updates.set(id,await pack(page.rows));
+    let done=0;
+    for(const [id,page] of pages){
+      if(page!==committed.get(id)||verify)updates.set(id,await pack(page.rows));
+      if(migrating&&document.getElementById('irisBootScreen')&&!document.getElementById('irisBootScreen').classList.contains('is-ready')&&++done%10===0){
+        progress('正在优化本地聊天记录（'+done+' / '+pages.size+'）');
+        await new Promise(resolve=>setTimeout(resolve,0));
+      }
+    }
+    const undo=options.undo===undefined?undefined:await pack(options.undo);
+    if(migrating){progress('正在核对聊天内容与所属会话…');await new Promise(resolve=>setTimeout(resolve,16))}
     const next={format:'iris-chat-pages',version:1,generation:Date.now()+'-'+Math.random(),root:await pack(root),threads};
     await new Promise((resolve,reject)=>{
       const tx=db.transaction(storeName,'readwrite'),store=tx.objectStore(storeName);
@@ -167,12 +207,28 @@
         try{
           const previous=check.result;
           if((generation?previous:(previous?.generation??null))!==generation)throw Error('其他页面已更新聊天，请重新打开页面。');
-          if(!generation&&previous!=null)store.put(previous,'recovery-before-chat-pages');
-          for(const [id,data] of assets)if(!mediaWritten.has(id))store.put({source:data},'media:'+id);
-          for(const [id,value] of updates)store.put(value,id);
+          if(migrating&&options.previous!==undefined&&!equalValue(previous,options.previous))throw Error('迁移期间原数据已更新，请刷新重试。');
+          const put=(value,key)=>{
+            store.put(value,key);
+            if(!verify)return;
+            const read=store.get(key);
+            read.onsuccess=()=>{
+              if(!equalValue(value,read.result)){
+                failure=Error('写入校验失败，已取消操作并保留原数据。');
+                tx.abort();
+              }
+            };
+          };
+          if(migrating&&(previous!=null||options.original!=null)){
+            put(options.original??previous,originalKey);
+            put(Date.now(),'chat-migration-time');
+          }
+          if(undo!==undefined)put(undo,undoKey);
+          for(const [id,data] of assets)if(!mediaWritten.has(id))put({source:data},'media:'+id);
+          for(const [id,value] of updates)put(value,id);
           for(const id of committed.keys())if(!pages.has(id))store.delete(id);
-          store.put(next.generation,'chat-generation');
-          store.put(next,'main');
+          put(next.generation,'chat-generation');
+          put(next,'main');
         }catch(error){failure=error;tx.abort()}
       };
     });
@@ -192,6 +248,7 @@
     mode,
     // Coalesce only fire-and-forget calls in the same turn. Explicit saves stay barriers.
     saveSoon(state){
+      if(restoring)return Promise.reject(Error('正在恢复，请稍后重试。'));
       if(!scheduled){
         let resolve,reject;
         const promise=new Promise((yes,no)=>{resolve=yes;reject=no});
@@ -202,6 +259,7 @@
       return scheduled.promise;
     },
     save(state) {
+      if(restoring)return Promise.reject(Error("正在恢复，请稍后重试。"));
       drain();
       const snapshot = mode==='indexeddb'?capture(state):cloneSnapshot(state);
       const task = saveTail.catch(() => {}).then(() => write(snapshot));
@@ -219,6 +277,8 @@
       return task;
     },
     readBeforeMigration: recovery.before,
+    recoveryInfo: recovery.info,
+    restoreMigration: recovery.restore,
     readRecovery: () => saveTail.catch(() => {}).then(() => recovery.read())
   });
   const chooseRecovery = (primary, fallback) => new Promise(resolve => {
@@ -242,7 +302,18 @@
       database = await openDatabase();
       let saved = await requestValue(database.transaction(storeName, 'readonly').objectStore(storeName).get('main'));
       readSucceeded = true;
+      const raw=saved;
       saved=await readMain(database,saved);
+      const persistInitial=async value=>{
+        const large=Object.values(value?.messages||{}).some(rows=>Array.isArray(rows)&&rows.length>=pageSize);
+        if(!generation&&large){
+          progress('正在优化本地聊天记录…');
+          await new Promise(resolve=>setTimeout(resolve,16));
+          const snapshot=capture(value);
+          verifySnapshot(value,snapshot);
+          await writeMain(database,snapshot,{previous:raw,original:value===fallback?fallback:raw});
+        }else await writeMain(database,capture(value));
+      };
       if (!saved && fallbackError) throw fallbackError;
       if (saved && fallback && JSON.stringify(saved) !== JSON.stringify(fallback)) {
         // Keep both originals in the same atomic database transaction before proceeding.
@@ -253,14 +324,40 @@
           tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error('恢复副本保存失败'));
         });
         saved = await chooseRecovery(saved, fallback);
-        await writeMain(database,capture(saved));
+        await persistInitial(saved);
       } else if (!saved && fallback) {
         saved = fallback;
-        await writeMain(database,capture(saved));
+        await persistInitial(saved);
+      }
+      else if(saved&&!generation&&Object.values(saved.messages||{}).some(rows=>Array.isArray(rows)&&rows.length>=pageSize)){
+        await persistInitial(saved);
       }
       // Only remove the legacy copy after a successful read/migration/recovery write.
       if (!fallbackError) try { localStorage.removeItem(legacyKey); } catch {}
+      const readKey=key=>requestValue(database.transaction(storeName,'readonly').objectStore(storeName).get(key));
       window.IrisStorage = storageApi('indexeddb', value => writeMain(database, value), {
+        info:async()=>{
+          const time=await readKey('chat-migration-time');
+          if(!time)return null;
+          const store=database.transaction(storeName,'readonly').objectStore(storeName);
+          return {time,undo:Boolean(await requestValue(store.getKey(undoKey)))};
+        },
+        restore:async(current,useUndo=false)=>{
+          if(restoring)throw Error('正在恢复数据。');
+          drain();
+          restoring=true;
+          try{
+            const undo=cloneSnapshot(current);
+            await saveTail.catch(()=>{});
+            const target=await hydrate(database,await readKey(useUndo?undoKey:originalKey));
+            if(!target||typeof target.messages!=='object'||!target.messages||Array.isArray(target.messages))throw Error('恢复副本不可用，当前数据未变动。');
+            const snapshot=capture(target);
+            verifySnapshot(target,snapshot);
+            await writeMain(database,snapshot,{undo});
+            // Do not let pending handlers write the pre-restore screen back before reload.
+            database.close();
+          }catch(error){restoring=false;throw error}
+        },
         before: async()=>hydrate(database,await requestValue(database.transaction(storeName,'readonly').objectStore(storeName).get('recovery-before-chat-pages'))),
         write: value => writeState(database, value, 'github-before-restore'),
         read: async() => hydrate(database,await requestValue(database.transaction(storeName, 'readonly').objectStore(storeName).get('github-before-restore')))
