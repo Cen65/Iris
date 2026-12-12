@@ -137,3 +137,24 @@ test('remembered summary history opens read-only, newest first, for a single rol
   assert.deepEqual(f.errors,[]);
  }finally{await flush();w.close()}
 });
+
+test('long chat pages keep absolute indices, let users return to latest and never edit old text',{skip:!JSDOM},async()=>{
+ const f=boot({char:0,user:0,users:[{name:'用户'}],characters:[{name:'角色',chatSettings:{userIndex:0}}],messages:{},settings:{}}),w=f.w;
+ try{
+  const rows=Array.from({length:1000},(_,i)=>({text:'msg-'+i,mine:i%2===0,createdAt:1000+i}));
+  w.rows=rows;const original=JSON.stringify(rows);w.eval('state.messages[key()]=rows;render()');
+  const box=w.document.querySelector('#conversation'),indices=()=>Array.from(box.querySelectorAll('.message[data-message-index]'),el=>+el.dataset.messageIndex);
+  assert.equal(indices()[0],940);assert.equal(indices().at(-1),999);
+  Object.defineProperties(box,{clientHeight:{value:600},scrollHeight:{value:4000}});
+  const request=w.requestAnimationFrame,frames=[];
+  w.requestAnimationFrame=cb=>frames.push(cb);
+  box.scrollTop=0;box.dispatchEvent(new w.Event('scroll'));
+  w.requestAnimationFrame=request;frames.forEach(cb=>cb(0));
+  assert.equal(indices()[0],890);
+  for(let i=0;i<4;i++)box.querySelector('[data-chat-load-earlier]').click();
+  assert.equal(indices()[0],690);assert.ok(indices().length<=120);
+  box.querySelector('[data-chat-load-newer]').click();assert.equal(indices()[0],740);
+  box.querySelector('[data-chat-latest]').click();assert.equal(indices().at(-1),999);
+  assert.equal(JSON.stringify(rows),original);assert.deepEqual(f.errors,[]);
+ }finally{await flush();w.close()}
+});

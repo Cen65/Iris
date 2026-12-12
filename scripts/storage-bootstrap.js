@@ -1,5 +1,5 @@
 (() => {
-  const query = (window.IRIS_RELEASE ? `?iris-release=${encodeURIComponent(window.IRIS_RELEASE)}` : '?v=6.0.0-r2') + '&ui=settings-refined-r139' + (window.location?.protocol === 'file:' ? '&iris-local=' + Date.now() : '');
+  const query = (window.IRIS_RELEASE ? `?iris-release=${encodeURIComponent(window.IRIS_RELEASE)}` : '?v=6.0.0-r2') + '&ui=settings-refined-r140' + (window.location?.protocol === 'file:' ? '&iris-local=' + Date.now() : '');
   const legacyKey = 'iris-v1';
   const databaseName = 'iris-local-data';
   const storeName = 'app-state';
@@ -30,7 +30,7 @@
       return;
     }
     let blocked=false;
-    const request = indexedDB.open(databaseName, 2);
+    const request = indexedDB.open(databaseName, 3);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(storeName)) {
         request.result.createObjectStore(storeName);
@@ -55,28 +55,170 @@
   };
   const writeState = async(database,state,key='main')=>{
     const packed=window.IrisMediaStorage?await window.IrisMediaStorage.pack(state):{value:state,assets:new Map(),stats:null};
-    await new Promise((resolve,reject)=>{const transaction=database.transaction(storeName,'readwrite'),store=transaction.objectStore(storeName);for(const [id,source] of packed.assets)if(!mediaWritten.has(id))store.put({source},'media:'+id);store.put(packed.value,key);transaction.oncomplete=resolve;transaction.onerror=()=>reject(transaction.error||new Error('IndexedDB save failed'));transaction.onabort=()=>reject(transaction.error||new Error('IndexedDB save was aborted'))});
+    await new Promise((resolve,reject)=>{const transaction=database.transaction(storeName,'readwrite'),store=transaction.objectStore(storeName);
+      if(key==='main'){
+        const check=store.get('chat-generation');
+        check.onsuccess=()=>{if(check.result!=null)transaction.abort()};
+      }
+      for(const [id,source] of packed.assets)if(!mediaWritten.has(id))store.put({source},'media:'+id);store.put(packed.value,key);transaction.oncomplete=resolve;transaction.onerror=()=>reject(transaction.error||new Error('IndexedDB save failed'));transaction.onabort=()=>reject(transaction.error||new Error('IndexedDB save was aborted'))});
     for(const id of packed.assets.keys())mediaWritten.add(id);if(key==='main')mediaStats=packed.stats;
   };
 
   const cloneSnapshot = value => typeof window.structuredClone === 'function' ? window.structuredClone(value) : JSON.parse(JSON.stringify(value));
-  let saveTail = Promise.resolve();
+  // Keep immutable snapshots for queued writes. Only changed pages are cloned and packed.
+  const pageSize=200, lazyThreads=new WeakMap();
+  let committed=new Map(), pendingPages=new Map(), generation=null;
+  const timing=Object.create(null);
+  function record(name,start){
+    const ms=performance.now()-start, row=timing[name]||={count:0,max:0};
+    row.last=Math.round(ms*10)/10;row.max=Math.max(row.max,row.last);row.count++;
+  }
+  function equalValue(a,b,depth=0){
+    if(Object.is(a,b))return true;
+    if(!a||!b||typeof a!=='object'||typeof b!=='object'||depth>80)return false;
+    if(Array.isArray(a)!==Array.isArray(b)||Array.isArray(a)&&a.length!==b.length)return false;
+    if(!Array.isArray(a)&&Object.prototype.toString.call(a)!=='[object Object]')return false;
+    const keys=Object.keys(a);
+    return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&equalValue(a[k],b[k],depth+1));
+  }
+  function capture(state){
+    const started=performance.now(), pages=new Map(), threads=[], inline=Object.create(null);
+    if(!state?.messages||Array.isArray(state.messages)||typeof state.messages!=='object')return {root:cloneSnapshot(state),pages,threads};
+    for(const name of Object.keys(state.messages)){
+      const lazy=lazyThreads.get(Object.getOwnPropertyDescriptor(state.messages,name).get);
+      if(lazy){
+        threads.push(lazy.meta);
+        for(const id of lazy.meta.keys)pages.set(id,lazy.pages.get(id));
+        continue;
+      }
+      const rows=state.messages[name];
+      if(!Array.isArray(rows)||rows.length<pageSize){inline[name]=rows;continue}
+      const keys=[];
+      for(let start=0;start<rows.length;start+=pageSize){
+        const id='chat-page:'+JSON.stringify([name,start]), part=rows.slice(start,start+pageSize);
+        const old=pendingPages.get(id)||committed.get(id);
+        pages.set(id,old&&equalValue(part,old.rows)?old:{rows:cloneSnapshot(part)});
+        keys.push(id);
+      }
+      threads.push({name,keys,length:rows.length});
+    }
+    const root=cloneSnapshot({...state,messages:inline});
+    pendingPages=pages;
+    record('snapshot',started);
+    return {root,pages,threads};
+  }
+  async function readMain(db,raw){
+    if(raw?.format!=='iris-chat-pages'){
+      return hydrate(db,raw);
+    }
+    const invalid=()=>{throw Error('聊天分块缺失或不完整，已停止加载并保留原数据。')};
+    if(raw.version!==1||!Array.isArray(raw.threads)||!raw.generation||!raw.root)invalid();
+    const root=await hydrate(db,raw.root),pages=new Map();
+    if(!root.messages||typeof root.messages!=='object')invalid();
+    const store=db.transaction(storeName,'readonly').objectStore(storeName);
+    // A concurrent tab may have committed between reading the manifest and opening this transaction.
+    const requests=[requestValue(store.get('chat-generation')).then(value=>{if(value!==raw.generation)invalid()})];
+    for(const meta of raw.threads){
+      if(typeof meta.name!=='string'||Object.hasOwn(root.messages,meta.name)||!Number.isSafeInteger(meta.length)||meta.length<pageSize||!Array.isArray(meta.keys)||meta.keys.length!==Math.ceil(meta.length/pageSize))invalid();
+      meta.keys.forEach((id,i)=>{
+        if(id!=='chat-page:'+JSON.stringify([meta.name,i*pageSize]))invalid();
+        requests.push(requestValue(store.get(id)).then(async packed=>{
+          const rows=await hydrate(db,packed);
+          if(!Array.isArray(rows)||rows.length!==Math.min(pageSize,meta.length-i*pageSize))invalid();
+          pages.set(id,{rows});
+        }));
+      });
+      // Existing features expect synchronous arrays. Materialize a mutable thread on first use.
+      const owner=root.messages;
+      const assign=value=>Object.defineProperty(owner,meta.name,{enumerable:true,configurable:true,writable:true,value});
+      const get=()=>{
+        const rows=new Array(meta.length);
+        meta.keys.forEach((id,i)=>{
+          const part=cloneSnapshot(pages.get(id).rows);
+          for(const k of Object.keys(part))rows[i*pageSize+Number(k)]=part[k];
+        });
+        assign(rows);return rows;
+      };
+      lazyThreads.set(get,{meta,pages});
+      Object.defineProperty(root.messages,meta.name,{enumerable:true,configurable:true,get,set:assign});
+    }
+    await Promise.all(requests);
+    generation=raw.generation;committed=pendingPages=pages;
+    return root;
+  }
+  async function writeMain(db,{root,pages,threads}){
+    if(!threads.length&&!generation)return writeState(db,root);
+    const started=performance.now(), assets=new Map(),updates=new Map();
+    const pack=async value=>{
+      if(!window.IrisMediaStorage)return value;
+      const packed=await window.IrisMediaStorage.pack(value);
+      for(const [id,data] of packed.assets)assets.set(id,data);
+      return packed.value;
+    };
+    for(const [id,page] of pages)if(page!==committed.get(id))updates.set(id,await pack(page.rows));
+    const next={format:'iris-chat-pages',version:1,generation:Date.now()+'-'+Math.random(),root:await pack(root),threads};
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction(storeName,'readwrite'),store=tx.objectStore(storeName);
+      let failure;
+      tx.oncomplete=resolve;
+      tx.onerror=tx.onabort=()=>reject(failure||tx.error||Error('聊天保存失败'));
+      const check=store.get(generation?'chat-generation':'main');
+      check.onsuccess=()=>{
+        try{
+          const previous=check.result;
+          if((generation?previous:(previous?.generation??null))!==generation)throw Error('其他页面已更新聊天，请重新打开页面。');
+          if(!generation&&previous!=null)store.put(previous,'recovery-before-chat-pages');
+          for(const [id,data] of assets)if(!mediaWritten.has(id))store.put({source:data},'media:'+id);
+          for(const [id,value] of updates)store.put(value,id);
+          for(const id of committed.keys())if(!pages.has(id))store.delete(id);
+          store.put(next.generation,'chat-generation');
+          store.put(next,'main');
+        }catch(error){failure=error;tx.abort()}
+      };
+    });
+    for(const id of assets.keys())mediaWritten.add(id);
+    mediaStats=next.root?.stats||null;
+    generation=next.generation;committed=pages;
+    record('write',started);
+  }
+  let saveTail = Promise.resolve(),scheduled;
+  function drain(){
+    const job=scheduled;
+    if(!job)return;
+    scheduled=null;
+    try{job.api.save(job.state).then(job.resolve,job.reject)}catch(error){job.reject(error)}
+  }
   const storageApi = (mode, write, recovery) => ({
     mode,
+    // Coalesce only fire-and-forget calls in the same turn. Explicit saves stay barriers.
+    saveSoon(state){
+      if(!scheduled){
+        let resolve,reject;
+        const promise=new Promise((yes,no)=>{resolve=yes;reject=no});
+        scheduled={api:this,state,resolve,reject,promise};
+        queueMicrotask(drain);
+      }
+      scheduled.state=state;
+      return scheduled.promise;
+    },
     save(state) {
-      const snapshot = cloneSnapshot(state);
+      drain();
+      const snapshot = mode==='indexeddb'?capture(state):cloneSnapshot(state);
       const task = saveTail.catch(() => {}).then(() => write(snapshot));
       saveTail = task;
       return task;
     },
-    flush: () => saveTail,
+    flush: () => {drain();return saveTail},
+    record, diagnostics:()=>cloneSnapshot(timing),
     mediaInfo:()=>mediaStats,
     saveRecovery(state) {
+      drain();
       const snapshot = {createdAt:new Date().toISOString(),data:cloneSnapshot(state)};
       const task = saveTail.catch(() => {}).then(() => recovery.write(snapshot));
       saveTail = task;
       return task;
     },
+    readBeforeMigration: recovery.before,
     readRecovery: () => saveTail.catch(() => {}).then(() => recovery.read())
   });
   const chooseRecovery = (primary, fallback) => new Promise(resolve => {
@@ -100,7 +242,7 @@
       database = await openDatabase();
       let saved = await requestValue(database.transaction(storeName, 'readonly').objectStore(storeName).get('main'));
       readSucceeded = true;
-      saved=await hydrate(database,saved);
+      saved=await readMain(database,saved);
       if (!saved && fallbackError) throw fallbackError;
       if (saved && fallback && JSON.stringify(saved) !== JSON.stringify(fallback)) {
         // Keep both originals in the same atomic database transaction before proceeding.
@@ -111,14 +253,15 @@
           tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error('恢复副本保存失败'));
         });
         saved = await chooseRecovery(saved, fallback);
-        await writeState(database, saved);
+        await writeMain(database,capture(saved));
       } else if (!saved && fallback) {
         saved = fallback;
-        await writeState(database, saved);
+        await writeMain(database,capture(saved));
       }
       // Only remove the legacy copy after a successful read/migration/recovery write.
       if (!fallbackError) try { localStorage.removeItem(legacyKey); } catch {}
-      window.IrisStorage = storageApi('indexeddb', value => writeState(database, value), {
+      window.IrisStorage = storageApi('indexeddb', value => writeMain(database, value), {
+        before: async()=>hydrate(database,await requestValue(database.transaction(storeName,'readonly').objectStore(storeName).get('recovery-before-chat-pages'))),
         write: value => writeState(database, value, 'github-before-restore'),
         read: async() => hydrate(database,await requestValue(database.transaction(storeName, 'readonly').objectStore(storeName).get('github-before-restore')))
       });

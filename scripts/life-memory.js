@@ -3,7 +3,14 @@
 'use strict';
 const HOUR=3600000;
 function hash(text){let value=2166136261;const input=String(text);for(let i=0;i<input.length;i++){value^=input.charCodeAt(i);value=Math.imul(value,16777619)}return(value>>>0).toString(36)}
-function sourceId(message){return hash(JSON.stringify([Boolean(message.mine),message.createdAt||0,message.text||'']))}
+const sourceCache=new WeakMap();
+function sourceId(message){
+ const mine=Boolean(message.mine),time=message.createdAt||0,text=message.text||'',old=sourceCache.get(message);
+ if(old&&old.mine===mine&&old.time===time&&old.text===text)return old.id;
+ const id=hash(JSON.stringify([mine,time,text]));
+ if(typeof message==='object'&&typeof text==='string'&&typeof time!=='object')sourceCache.set(message,{mine,time,text,id});
+ return id;
+}
 function normalize(slot){slot.items=Array.isArray(slot.items)?slot.items:[];slot.ignored=Array.isArray(slot.ignored)?slot.ignored:[];slot.applied=Array.isArray(slot.applied)?slot.applied:[];slot.revision=Number(slot.revision)||0;return slot}
 function reconcile(slot,thread){normalize(slot);const sources=new Set(thread.filter(x=>x.mine).map(sourceId));const before=slot.items.length;slot.items=slot.items.filter(x=>sources.has(x.sourceId));return before!==slot.items.length}
 function due(slot,now=Date.now()){normalize(slot);if(slot.enabled===false||now-Number(slot.lastContactAt||0)<20*HOUR)return[];return slot.items.filter(x=>x.status==='pending'&&!x.askedAt&&Number(x.dueAt)<=now&&now-Number(x.createdAt)>=4*HOUR).sort((a,b)=>a.dueAt-b.dueAt)}
